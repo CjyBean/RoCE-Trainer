@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LABS, applyVariant, baseTopology, cloneConfig, createDevice } from './labs';
+import { LABS, practiceCommands, applyVariant, baseTopology, cloneConfig, createDevice } from './labs';
 import { executeCommand } from '../cli/parser';
 import type { ServerNode, SwitchNode } from '../sim/types';
 
@@ -105,4 +105,16 @@ describe('三个内置教学实验', () => {
     expect(response.config.links.find((item) => item.id === link.id)?.rateGbps).toBe(40);
     expect(original).toEqual(before);
   });
+});
+
+it.each(LABS)('$shortTitle 的 CLI 练习可复现完整修复配置', (lab) => {
+  let config = lab.create();
+  for (const { device, command } of practiceCommands(lab)) {
+    for (const node of config.nodes.filter(n => n.device === device)) {
+      const response = executeCommand(config, node.id, command);
+      expect(response.success).toBe(true);
+      config = response.config;
+    }
+  }
+  expect(config).toEqual(applyVariant(lab.create(), lab, 'fixed'));
 });

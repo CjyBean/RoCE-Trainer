@@ -1,253 +1,71 @@
-import { useMemo, useRef, useState } from 'react';
-import {
-  Cable,
-  Database,
-  Focus,
-  Link2,
-  Minus,
-  MousePointer2,
-  Network,
-  Plus,
-  Server,
-  Trash2,
-} from 'lucide-react';
-import type { MetricFrame, NetworkConfig, NetworkNode, NodeKind, PacketTrace } from '../sim/types';
-import { clamp } from '../utils/format';
+import { Network } from 'lucide-react';
+import type { NetworkConfig, NetworkNode, PacketTrace } from '../sim/types';
 
-interface TopologyCanvasProps {
+interface Props {
   config: NetworkConfig;
-  selectedId: string | null;
-  currentFrame: MetricFrame | null;
-  traces: PacketTrace[];
-  timeUs: number;
-  playing: boolean;
-  linkMode: boolean;
-  linkSource: string | null;
-  onSelect: (id: string | null) => void;
-  onNodeMove: (id: string, x: number, y: number) => void;
-  onAddDevice: (kind: NodeKind, x: number, y: number) => void;
-  onToggleLinkMode: () => void;
-  onLinkNode: (id: string) => void;
-  onDelete: () => void;
+  selected: string;
+  select: (id: string) => void;
+  traces?: PacketTrace[];
+  time: number;
 }
 
-const WIDTH = 1000;
-const HEIGHT = 540;
+const legend = { '数据': '#009879', ECN: '#d9860b', CNP: '#8960d1', PFC: '#e35454' };
 
-function nodeTypeName(node: NetworkNode) {
-  if (node.kind === 'compute') return 'COMPUTE · 100G';
-  if (node.kind === 'storage') return 'STORAGE · NFS/RDMA';
-  return node.kind === 'leaf' ? 'LEAF · DCB' : 'SPINE · DCB';
+function Chassis({ node, active }: { node: NetworkNode; active: boolean }) {
+  const ink = active ? '#fff' : '#262626';
+  return <>
+    <g fill="none" stroke={ink} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+      {node.device === 'switch' ? <>
+        <rect x="-31" y="-22" width="62" height="28" rx="7"/>
+        <path d="M-23 -12h4m6 0h4m6 0h4m6 0h4M-23 -5h4m6 0h4m6 0h4m6 0h4"/>
+        <circle cx="21" cy="-8" r="2" fill={ink}/>
+      </> : node.kind === 'storage' ? <>
+        <ellipse cy="-21" rx="21" ry="7"/>
+        <path d="M-21 -21V3a21 7 0 0 0 42 0v-24M-21 -9a21 7 0 0 0 42 0"/>
+      </> : <>
+        <rect x="-23" y="-26" width="46" height="15" rx="4"/>
+        <rect x="-23" y="-6" width="46" height="15" rx="4"/>
+        <path d="M-15 -18.5h3M-15 1.5h3M4 -18.5h10M4 1.5h10"/>
+      </>}
+    </g>
+    <text y="35" textAnchor="middle" fill={ink}>{node.name.length > 10 ? node.name.slice(0,9) + '…' : node.name}</text>
+  </>;
 }
 
-function NodeIcon({ node }: { node: NetworkNode }) {
-  const props = { x: -43, y: -12, size: 22, strokeWidth: 1.7 };
-  if (node.kind === 'compute') return <Server {...props} />;
-  if (node.kind === 'storage') return <Database {...props} />;
-  return <Network {...props} />;
-}
-
-export function TopologyCanvas({
-  config,
-  selectedId,
-  currentFrame,
-  traces,
-  timeUs,
-  playing,
-  linkMode,
-  linkSource,
-  onSelect,
-  onNodeMove,
-  onAddDevice,
-  onToggleLinkMode,
-  onLinkNode,
-  onDelete,
-}: TopologyCanvasProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [zoom, setZoom] = useState(1);
-  const [dragging, setDragging] = useState<{ id: string; dx: number; dy: number } | null>(null);
-  const nodeMap = useMemo(() => new Map(config.nodes.map((node) => [node.id, node])), [config.nodes]);
-
-  const toCanvas = (event: { clientX: number; clientY: number }) => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const point = svg.createSVGPoint();
-    point.x = event.clientX;
-    point.y = event.clientY;
-    const local = point.matrixTransform(svg.getScreenCTM()?.inverse());
-    return {
-      x: (local.x - WIDTH / 2) / zoom + WIDTH / 2,
-      y: (local.y - HEIGHT / 2) / zoom + HEIGHT / 2,
-    };
-  };
-
-  const visibleTraces = useMemo(() => {
-    const windowUs = playing ? 500 : 80;
-    return traces.filter((trace) => timeUs >= trace.timeUs && timeUs - trace.timeUs <= windowUs).slice(-140);
-  }, [traces, timeUs, playing]);
-
-  const tracePosition = (trace: PacketTrace) => {
-    const from = nodeMap.get(trace.fromNodeId);
-    const to = nodeMap.get(trace.toNodeId);
-    if (!from || !to) return null;
-    const displayDuration = Math.max(trace.endUs - trace.timeUs, playing ? 500 : 80);
-    const progress = clamp((timeUs - trace.timeUs) / displayDuration, 0, 1);
-    return {
-      x: from.x + (to.x - from.x) * progress,
-      y: from.y + (to.y - from.y) * progress,
-    };
-  };
-
-  return (
-    <section className={`topology-canvas ${linkMode ? 'is-linking' : ''}`}>
-      <div className="canvas-toolbar floating-panel">
-        <button className={!linkMode ? 'active' : ''} title="选择与拖拽" onClick={() => linkMode && onToggleLinkMode()}>
-          <MousePointer2 size={16} />
-        </button>
-        <button className={linkMode ? 'active' : ''} title="连接设备：依次点击两个节点" onClick={onToggleLinkMode}>
-          <Link2 size={16} />
-        </button>
-        <span className="toolbar-separator" />
-        <button title="删除所选" disabled={!selectedId} onClick={onDelete}><Trash2 size={16} /></button>
-      </div>
-
-      <div className="canvas-mode-label">
-        {linkMode ? (
-          <><Cable size={14} />{linkSource ? `已选 ${nodeMap.get(linkSource)?.name}，请点击对端设备` : '连线模式：点击第一个设备'}</>
-        ) : (
-          <><span className="status-dot" />{currentFrame ? `T = ${(timeUs / 1000).toFixed(2)} ms` : '拓扑编辑模式'}</>
-        )}
-      </div>
-
-      <svg
-        ref={svgRef}
-        className="topology-svg"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        onPointerDown={(event) => {
-          if (!(event.target as Element).closest('.device-node')) onSelect(null);
-        }}
-        onPointerMove={(event) => {
-          if (!dragging) return;
-          const point = toCanvas(event);
-          onNodeMove(dragging.id, clamp(point.x + dragging.dx, 60, WIDTH - 60), clamp(point.y + dragging.dy, 50, HEIGHT - 50));
-        }}
-        onPointerUp={() => setDragging(null)}
-        onPointerLeave={() => setDragging(null)}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          const kind = event.dataTransfer.getData('application/x-roce-node') as NodeKind;
-          if (!kind) return;
-          const point = toCanvas(event);
-          onAddDevice(kind, point.x, point.y);
-        }}
-      >
-        <defs>
-          <filter id="packetGlow" x="-200%" y="-200%" width="400%" height="400%">
-            <feGaussianBlur stdDeviation="1.5" result="blur" />
-            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-          </filter>
-        </defs>
-        <rect width={WIDTH} height={HEIGHT} fill="#fafafa" />
-        <g transform={`translate(${WIDTH / 2} ${HEIGHT / 2}) scale(${zoom}) translate(${-WIDTH / 2} ${-HEIGHT / 2})`}>
-          {config.links.map((link) => {
-            const source = nodeMap.get(link.source);
-            const target = nodeMap.get(link.target);
-            if (!source || !target) return null;
-            const metric = currentFrame?.links[link.id];
-            const selected = selectedId === link.id;
-            const congested = (metric?.queueKb ?? 0) > 32;
-            const paused = Boolean(metric?.pausedMask);
-            const stroke = !link.enabled ? '#cbd5e1' : paused ? '#e11d48' : congested ? '#d97706' : selected ? '#2563eb' : '#cbd5e1';
-            return (
-              <g key={link.id} className={`network-link ${selected ? 'selected' : ''} ${!link.enabled ? 'disabled' : ''}`}>
-                <line x1={source.x} y1={source.y} x2={target.x} y2={target.y} stroke={stroke} strokeWidth={selected ? 2 : 1.4} strokeDasharray={link.enabled ? undefined : '6 6'} />
-                <line
-                  className="link-hitbox" x1={source.x} y1={source.y} x2={target.x} y2={target.y}
-                  stroke="transparent" strokeWidth={16}
-                  onPointerDown={(event) => { event.stopPropagation(); onSelect(link.id); }}
-                />
-                {(selected || congested || paused) && (
-                  <g transform={`translate(${(source.x + target.x) / 2} ${(source.y + target.y) / 2 - 9})`} pointerEvents="none">
-                    <rect x={-34} y={-10} width={68} height={20} rx={5} fill="#fff" stroke={stroke} strokeWidth={0.8} />
-                    <text textAnchor="middle" dominantBaseline="middle" fill={stroke} fontSize={9} fontWeight={600}>
-                      {paused ? 'PFC PAUSE' : congested ? `${metric?.queueKb.toFixed(0)} KB` : `${link.rateGbps} GE`}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-
-          {visibleTraces.map((trace) => {
-            const position = tracePosition(trace);
-            if (!position) return null;
-            const color = trace.kind === 'pfc' ? '#e11d48' : trace.kind === 'cnp' ? '#7c3aed' : trace.marked ? '#d97706' : trace.kind === 'control' ? '#0891b2' : '#2563eb';
-            return (
-              <circle
-                key={`${trace.id}-${trace.timeUs}`} cx={position.x} cy={position.y}
-                r={trace.kind === 'pfc' || trace.kind === 'cnp' ? 4 : 3.2}
-                fill={color} filter="url(#packetGlow)" pointerEvents="none"
-              />
-            );
-          })}
-
-          {config.nodes.map((node) => {
-            const selected = selectedId === node.id;
-            const isLinkSource = linkSource === node.id;
-            return (
-              <g
-                key={node.id}
-                className={`device-node ${node.kind} ${selected ? 'selected' : ''} ${isLinkSource ? 'link-source' : ''}`}
-                transform={`translate(${node.x} ${node.y})`}
-                role="button"
-                tabIndex={0}
-                aria-label={`${node.name}，${nodeTypeName(node)}`}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (linkMode) onLinkNode(node.id);
-                    else onSelect(node.id);
-                  }
-                }}
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                  if (linkMode) {
-                    onLinkNode(node.id);
-                    return;
-                  }
-                  onSelect(node.id);
-                  const point = toCanvas(event);
-                  setDragging({ id: node.id, dx: node.x - point.x, dy: node.y - point.y });
-                  (event.currentTarget as SVGGElement).setPointerCapture(event.pointerId);
-                }}
-              >
-                <title>{node.name} · {nodeTypeName(node)}</title>
-                <rect x={-61} y={-30} width={122} height={60} rx={9} className="node-body" />
-                <rect x={-61} y={-30} width={4} height={60} rx={2} className="node-accent" />
-                <g className="node-icon"><NodeIcon node={node} /></g>
-                <text x={-13} y={-4} className="node-name">{node.name}</text>
-                <text x={-13} y={13} className="node-type">{nodeTypeName(node)}</text>
-              </g>
-            );
-          })}
-        </g>
-      </svg>
-
-      <div className="canvas-zoom floating-panel">
-        <button title="缩小" onClick={() => setZoom((value) => clamp(value - 0.15, 0.55, 1.8))}><Minus size={15} /></button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button title="放大" onClick={() => setZoom((value) => clamp(value + 0.15, 0.55, 1.8))}><Plus size={15} /></button>
-        <button title="适应画布" onClick={() => setZoom(1)}><Focus size={15} /></button>
-      </div>
-
-      <div className="topology-legend">
-        <span><i className="legend-packet data" />RoCE 数据</span>
-        <span><i className="legend-packet marked" />ECN 标记</span>
-        <span><i className="legend-packet cnp" />CNP</span>
-        <span><i className="legend-line pfc" />PFC 暂停</span>
-      </div>
-    </section>
-  );
+export function TopologyCanvas({ config, selected, select, traces = [], time }: Props) {
+  const nodes = new Map(config.nodes.map(node => [node.id, node]));
+  const active = (node: NetworkNode) => node.id === selected || node.device === selected;
+  const packets = traces.filter(t => t.timeUs <= time && t.timeUs + Math.max(80, t.endUs - t.timeUs) > time).slice(-55);
+  return <>
+    <div className="heading"><h2><Network/>网络拓扑</h2>
+      <div className="legend">{Object.entries(legend).map(([name,color]) => <span key={name}><i style={{background:color}}/>{name}</span>)}</div>
+    </div>
+    <div className="diagram"><svg viewBox="0 0 1000 515" aria-label="点击设备连接 CLI">
+      {config.links.map(link => {
+        const a = nodes.get(link.source)!;
+        const b = nodes.get(link.target)!;
+        const color = !link.enabled ? '#f07578' : active(a) || active(b) ? '#198972' : '#b5b9b8';
+        return <g key={link.id}>
+          <title>{link.name} · {link.enabled ? link.rateGbps + ' Gbps' : '已关闭'}</title>
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth="2" strokeDasharray={link.enabled ? '' : '6 6'}/>
+          <circle cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} r="4" stroke={color} fill="#fff" strokeWidth="2"/>
+        </g>;
+      })}
+      {packets.map(t => {
+        const a = nodes.get(t.fromNodeId)!;
+        const b = nodes.get(t.toNodeId)!;
+        const ratio = (time-t.timeUs)/Math.max(80,t.endUs-t.timeUs);
+        const color = t.kind === 'pfc' ? legend.PFC : t.kind === 'cnp' ? legend.CNP : t.marked ? legend.ECN : legend.数据;
+        return <circle key={t.id} cx={a.x+(b.x-a.x)*ratio} cy={a.y+(b.y-a.y)*ratio} r="5" fill={color}/>;
+      })}
+      {config.nodes.map(node =>
+        <g key={node.id} transform={`translate(${node.x},${node.y})`} role="button" aria-label={node.name}
+          aria-pressed={active(node)} tabIndex={0} onClick={() => select(node.id)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(node.id); } }}>
+          <title>{node.name} · {node.device === 'switch' ? 'Huawei CE' : 'ConnectX'} · 点击连接</title>
+          <rect className="selection" x="-62" y="-45" width="124" height="96" rx="18"/>
+          <Chassis node={node} active={active(node)}/>
+        </g>)}
+    </svg></div>
+  </>;
 }

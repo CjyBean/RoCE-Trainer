@@ -32,7 +32,8 @@ const HELP = `RoCE-Trainer 中文 CE 风格教学 CLI（教学子集，并非完
   buffer shared <KB> | buffer port <KB>
   buffer tail-drop dynamic alpha <值> | buffer tail-drop static <KB>
   dcb ecn enable|disable | dcb ets enable|disable（均支持 undo ... enable）
-服务器：
+服务器 CX 网卡：
+  mlnx_qos -i eth0 [--pfc 0,0,0,1,0,0,0,0]
   dcqcn enable|disable
   dcqcn alpha <0-1>
   dcqcn min-rate <Gbps> max-rate <Gbps>
@@ -520,29 +521,43 @@ function executeLine(
     switchNode.switch.dwrr.enabled = true;
     return `已启用 ETS/DWRR，并设置优先级 ${priority} 的权重为 ${weight}。`;
   }
+  if (command === 'mlnx_qos') {
+    const { nic } = requireServer(node, command);
+    if (words[1] !== '-i' || words[2] !== 'eth0' ||
+        !(words.length === 3 || (words.length === 5 && words[3] === '--pfc' && /^[01](,[01]){7}$/.test(words[4])))) {
+      throw new CommandError('用法：mlnx_qos -i eth0 [--pfc 0,0,0,1,0,0,0,0]');
+    }
+    if (words.length === 5) {
+      nic.pfc.priorities = words[4].split(',').flatMap((bit, i) => bit === '1' ? [priorityValue(String(i))] : []);
+      nic.pfc.enabled = nic.pfc.priorities.length > 0;
+    }
+    const bits = Array.from({ length: 8 }, (_, i) =>
+      Number(nic.pfc.enabled && nic.pfc.priorities.includes(i as Priority)));
+    return `eth0 · CX\npriority  0 1 2 3 4 5 6 7\nPFC       ${bits.join(' ')}`;
+  }
   if (command === 'buffer') {
     const switchNode = requireSwitch(node, 'buffer');
-    requireArity(words, 3, 'buffer shared <KB> 或 buffer port <KB>');
-    const size = nonNegativeInteger(words[2], '缓存大小');
-    if (lower[1] === 'shared') {
+    if (lower[1] === 'shared' || lower[1] === 'port') {
+      requireArity(words, 3, 'buffer shared <KB> 或 buffer port <KB>');
+      const size = nonNegativeInteger(words[2], '缓存大小');
+      if (lower[1] === 'port') {
+        switchNode.switch.bufferPerPortKb = size;
+        return `已设置每端口缓存为 ${size} KB。`;
+      }
       switchNode.switch.sharedBufferKb = size;
       switchNode.switch.sharedBufferEnabled = size > 0;
       return `已设置共享缓存为 ${size} KB（${enabledText(size > 0)}）。`;
     }
-    if (lower[1] === 'port') {
-      switchNode.switch.bufferPerPortKb = size;
-      return `已设置每端口缓存为 ${size} KB。`;
-    }
-    if (lower[1] === 'tail-drop' && lower[2] === 'dynamic') {
+    if (lower[1] === 'tail-drop' && lower[2] === 'dynamic' && lower[3] === 'alpha') {
       requireArity(words, 5, 'buffer tail-drop dynamic alpha <值>');
-      switchNode.switch.tailDropMode = 'dynamic';
       switchNode.switch.dynamicAlpha = probabilityValue(words[4], 'dynamic Alpha');
+      switchNode.switch.tailDropMode = 'dynamic';
       return `已设置 shared dynamic 尾丢水线（Alpha=${formatNumber(switchNode.switch.dynamicAlpha)}）。`;
     }
     if (lower[1] === 'tail-drop' && lower[2] === 'static') {
       requireArity(words, 4, 'buffer tail-drop static <KB>');
-      switchNode.switch.tailDropMode = 'static';
       switchNode.switch.staticWatermarkKb = positiveValue(words[3], 'static 尾丢水线');
+      switchNode.switch.tailDropMode = 'static';
       return `已设置 static 尾丢水线为 ${formatNumber(switchNode.switch.staticWatermarkKb)} KB。`;
     }
     throw new CommandError('命令格式错误。用法：buffer shared <KB>、buffer port <KB> 或 buffer tail-drop dynamic|static');

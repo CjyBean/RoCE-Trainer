@@ -298,22 +298,22 @@ const ecnVariants: [LabVariant, LabVariant] = [
 export const LABS: LabDefinition[] = [
   {
     id: 'pfc-loss', index: '01', title: 'PFC 未开启导致丢包与重传', shortTitle: 'PFC 丢包与修复',
-    subtitle: '对比存储接入端口关闭和开启 PFC 后的同一轮 RoCE 微突发。', level: '入门',
-    steps: ['先运行“端口 PFC 未开启”，观察丢包和 RTO 重传。', '切换“开启 PFC”并再次运行。', '对比丢包、重传与 NFS 完成时延。'],
+    subtitle: '在 CE 交换机和 CX 网卡上为优先级 3 开启 PFC，观察丢包与重传的变化。', level: '入门',
+    steps: ['观察初始配置中的丢包和 RTO 重传。', '依次点击「全部 CE」和「全部 CX」，每次填入后按回车执行，再运行新配置。', '对比丢包、重传与 NFS 完成时延。'],
     observations: ['PFC 按优先级暂停，不是停掉整个端口。', '修复目标是本轮突发不再因缓冲耗尽而丢包。'],
     variants: pfcVariants, create: () => { const config = baseTopology(); preparePfc(config, false); return config; },
   },
   {
-    id: 'buffer-watermark', index: '02', title: '共享内存与尾丢水线', shortTitle: 'Dynamic / Static 水线',
+    id: 'buffer-watermark', index: '02', title: '共享内存与尾丢水线', shortTitle: '共享缓冲与尾丢',
     subtitle: '关闭 ECN 和 PFC，只比较 shared dynamic 与 static 尾丢水线。', level: '进阶',
-    steps: ['运行 shared dynamic，定位共享内存突发丢包。', '切换 static 水线并运行相同流量。', '对比队列高水位、丢包和重传。'],
-    observations: ['static 水线不是增加物理内存，而是允许端口使用更多共享缓冲。', '若突发持续超过出口能力，再大的水线也只能延迟丢包。'],
+    steps: ['运行 shared dynamic，定位共享内存突发丢包。', '点击「全部 CE」，回车执行 static 水线命令，再运行新配置。', '对比队列高水位、丢包和重传。'],
+    observations: ['static 水线允许端口使用更多共享缓冲，物理内存保持不变。', '若突发持续超过出口能力，再大的水线也只能延迟丢包。'],
     variants: bufferVariants, create: () => { const config = baseTopology(); prepareBuffer(config, 'dynamic'); return config; },
   },
   {
     id: 'ecn-latency', index: '03', title: 'ECN 水线过低放大微突发时延', shortTitle: 'ECN 水线与时延',
     subtitle: '多轮 NFS 微突发下，只调整 ECN 水线，观察 DCQCN 与 P95 时延。', level: '诊断',
-    steps: ['运行 8–32 KiB 低水线，观察 ECN/CNP 和 P95 时延。', '切换 1024–2048 KiB 高水线并再次运行。', '对比 ECN 次数、P95 时延和 Goodput。'],
+    steps: ['运行 8–32 KiB 低水线，观察 ECN/CNP 和 P95 时延。', '点击「全部 CE」，回车配置 1024–2048 KiB 水线，再运行新配置。', '对比 ECN 次数、P95 时延和 Goodput。'],
     observations: ['过低水线可能造成过度降速和链路利用率不足。', '水线也不是越高越好，应同时检查队列、PFC 和丢包。'],
     variants: ecnVariants, create: () => { const config = baseTopology(); prepareEcn(config, false); return config; },
   },
@@ -339,4 +339,15 @@ export function priorityLabel(priority: Priority): string {
   if (priority === 3) return 'RoCE 数据';
   if (priority === 0) return '背景业务';
   return `优先级 ${priority}`;
+}
+
+export function practiceCommands(lab: LabDefinition) {
+  switch (lab.id) {
+    case 'pfc-loss': return [
+      { device: 'switch', command: 'dcb pfc enable\npriority 3 pfc enable' },
+      { device: 'server', command: 'mlnx_qos -i eth0 --pfc 0,0,0,1,0,0,0,0' },
+    ];
+    case 'buffer-watermark': return [{ device: 'switch', command: 'buffer tail-drop static 16384' }];
+    case 'ecn-latency': return [{ device: 'switch', command: 'ecn priority 3 low-limit 1024 high-limit 2048 probability 1' }];
+  }
 }

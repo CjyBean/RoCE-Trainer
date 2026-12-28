@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ArrowDownToLine, Gauge, Layers3, RadioTower, Timer } from 'lucide-react';
-import type { MetricFrame, SimulationResult } from '../sim/types';
+import { Activity, AlertTriangle, Gauge, Layers3, RadioTower, Timer } from 'lucide-react';
+import type { MetricFrame, SimulationResult, SimulationSummary } from '../sim/types';
 import { EVENT_NAMES, formatGbps, formatNumber, formatTime } from '../utils/format';
 import { MetricChart, type ChartSeries } from './MetricChart';
 
@@ -8,25 +8,25 @@ interface MetricsPanelProps {
   result: SimulationResult | null;
   currentFrame: MetricFrame | null;
   timeUs: number;
-  selectedId: string | null;
+  baseline?: SimulationSummary;
+  status: string;
   onSeek: (timeUs: number) => void;
-  onExport: () => void;
-  exportDisabled?: boolean;
+
 }
 
 type ChartMode = 'throughput' | 'queue' | 'latency';
 const colors = ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#e11d48', '#0891b2', '#65a30d', '#ea580c'];
 
-export function MetricsPanel({ result, currentFrame, timeUs, selectedId, onSeek, onExport, exportDisabled }: MetricsPanelProps) {
+export function MetricsPanel({ result, currentFrame, timeUs, baseline, status, onSeek }: MetricsPanelProps) {
+  const [expanded, expand] = useState(false);
   const [mode, setMode] = useState<ChartMode>('throughput');
   const [eventFilter, setEventFilter] = useState('all');
   const frames = result?.frames ?? [];
-  const selectedLink = selectedId && currentFrame?.links[selectedId] ? selectedId : null;
+
 
   const chart = useMemo((): { series: ChartSeries[]; unit: string } => {
     if (mode === 'queue') {
-      if (selectedLink) return { unit: 'KB', series: [{ id: 'queue', label: '所选链路队列', color: '#f59e0b', values: frames.map((f) => f.links[selectedLink]?.queueKb ?? 0) }] };
-      return { unit: 'KB', series: [{ id: 'queue', label: '全网最大队列', color: '#f59e0b', values: frames.map((f) => f.total.maxQueueKb) }] };
+      return { unit: 'KB', series: [{ id: 'queue', label: '全网最大队列', color: '#ac6500', values: frames.map((f) => f.total.maxQueueKb) }] };
     }
     if (mode === 'latency') {
       const flowIds = Object.keys(frames[0]?.flows ?? {}).slice(0, 8);
@@ -35,85 +35,73 @@ export function MetricsPanel({ result, currentFrame, timeUs, selectedId, onSeek,
         series: flowIds.map((id, index) => ({ id, label: id, color: colors[index], values: frames.map((f) => (f.flows[id]?.rttUs ?? 0) / 1000) })),
       };
     }
-    if (selectedLink) {
-      return {
-        unit: 'Gbps',
-        series: [
-          { id: 'util', label: '链路发送速率', color: '#6f9cff', values: frames.map((f) => f.links[selectedLink]?.utilizationGbps ?? 0) },
-          { id: 'goodput', label: '业务 Goodput', color: '#2dd4bf', values: frames.map((f) => f.links[selectedLink]?.goodputGbps ?? 0) },
-        ],
-      };
-    }
     return {
       unit: 'Gbps',
       series: [
-        { id: 'offered', label: '端侧发送速率', color: '#6f9cff', values: frames.map((f) => f.total.offeredGbps) },
-        { id: 'goodput', label: '有效 Goodput', color: '#2dd4bf', values: frames.map((f) => f.total.goodputGbps) },
+        { id: 'offered', label: '端侧发送速率', color: '#4770be', values: frames.map((f) => f.total.offeredGbps) },
+        { id: 'goodput', label: '有效 Goodput', color: '#008563', values: frames.map((f) => f.total.goodputGbps) },
       ],
     };
-  }, [mode, frames, selectedLink]);
+  }, [mode, frames]);
 
-  const recentEvents = useMemo(() => {
-    if (!result) return [];
-    return result.events
-      .filter((event) => event.timeUs <= timeUs
-        && (eventFilter === 'all' ? !['rate-up', 'rate-down', 'flow-start'].includes(event.type) : event.type === eventFilter))
-      .slice(-6)
-      .reverse();
-  }, [result, timeUs, eventFilter]);
+  const filteredEvents = useMemo(() => result?.events.filter(event =>
+    eventFilter === 'all' || event.type === eventFilter || (eventFilter === 'pfc-on' && event.type === 'pfc-off')
+  ).slice(0, 100) ?? [], [result, eventFilter]);
 
-  const total = currentFrame?.total;
-  const cnpCount = useMemo(() => result?.events.filter((event) => event.type === 'cnp' && event.timeUs <= timeUs).length ?? 0, [result, timeUs]);
-  const retransCount = useMemo(() => result?.events.filter((event) => event.type === 'retransmit' && event.timeUs <= timeUs).length ?? 0, [result, timeUs]);
   const cards = [
-    { label: '当前 Goodput', value: formatGbps(total?.goodputGbps ?? 0), icon: Gauge, tone: 'neutral' },
-    { label: 'P95 操作时延', value: result ? `${formatNumber(result.summary.p95RttUs / 1000, 1)} ms` : '—', icon: Timer, tone: 'neutral' },
-    { label: 'ECN / CNP', value: `${formatNumber(total?.ecnMarks ?? 0)} / ${formatNumber(cnpCount)}`, icon: RadioTower, tone: 'neutral' },
-    { label: '丢包 / 重传', value: `${formatNumber(total?.drops ?? 0)} / ${formatNumber(retransCount)}`, icon: AlertTriangle, tone: (total?.drops ?? 0) > 0 ? 'bad' : 'neutral' },
-    { label: '队列高水位', value: `${formatNumber(total?.maxQueueKb ?? 0, 0)} KB`, icon: Layers3, tone: 'neutral' },
+    { label: '丢包 / 重传', icon: AlertTriangle, read: (s: SimulationSummary) => `${formatNumber(s.drops)} / ${formatNumber(s.retransmissions)}` },
+    { label: 'PFC 暂停', icon: RadioTower, read: (s: SimulationSummary) => formatNumber(s.pfcPauses) },
+    { label: 'ECN / CNP', icon: Activity, read: (s: SimulationSummary) => `${formatNumber(s.ecnMarks)} / ${formatNumber(s.cnpCount)}` },
+    { label: 'P95 操作时延', icon: Timer, read: (s: SimulationSummary) => formatNumber(s.p95RttUs / 1000, 2) + ' ms' },
+    { label: '队列高水位', icon: Layers3, read: (s: SimulationSummary) => formatNumber(s.peakQueueKb) + ' KiB' },
+    { label: '平均 Goodput', icon: Gauge, read: (s: SimulationSummary) => formatGbps(s.goodputGbps) },
   ];
-
   return (
     <section className="metrics-panel">
-      <div className="metrics-header">
-        <div><Activity size={15} /><strong>遥测与事件</strong><span>{selectedLink ? `已选择 ${selectedLink}` : '全网聚合'}</span></div>
-        <div className="metrics-actions">
-          <div className="segmented-control">
-            <button className={mode === 'throughput' ? 'active' : ''} onClick={() => setMode('throughput')}>吞吐</button>
-            <button className={mode === 'queue' ? 'active' : ''} onClick={() => setMode('queue')}>队列</button>
-            <button className={mode === 'latency' ? 'active' : ''} onClick={() => setMode('latency')}>时延</button>
-          </div>
-          <button className="icon-text-button" disabled={exportDisabled} onClick={onExport} title={exportDisabled ? '运行当前配置后可导出' : '导出当前实验结果'}><ArrowDownToLine size={14} />导出</button>
+      <div className="heading">
+        <h2><Activity/>实验结果</h2><small>{status}</small>
+        {result && <small className="right">完成流数 {result.summary.completedFlows} / {result.summary.totalFlows}</small>}
+      </div>
+      <div className="cards">
+        {cards.map(({ label, icon: Icon, read }, i) =>
+          <div key={label}><span><Icon size={15}/>{label}</span>
+            <strong className={i === 0 && result?.summary.drops ? 'bad' : ''}>{result ? read(result.summary) : '—'}</strong>
+            {baseline && <small>初始 {read(baseline)}</small>}
+          </div>)}
+      </div>
+      <details onToggle={e => expand(e.currentTarget.open)}>
+        <summary>性能曲线与关键事件</summary>
+        {expanded && <>
+        <div className="modes">
+          {(['throughput','queue','latency'] as const).map((value,i) =>
+            <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{['吞吐','队列','时延'][i]}</button>)}
+          <small>当前 Goodput {formatGbps(currentFrame?.total.goodputGbps ?? 0)}</small>
         </div>
-      </div>
-      <div className="metric-cards">
-        {cards.map(({ label, value, icon: Icon, tone }) => (
-          <div className={`metric-card ${tone}`} key={label}><Icon size={15} /><span>{label}</span><strong>{value}</strong></div>
-        ))}
-      </div>
       <div className="metrics-body">
         <div className="chart-area">
           {result ? <MetricChart frames={frames} series={chart.series} timeUs={timeUs} unit={chart.unit} onSeek={onSeek} /> : <div className="chart-empty">运行实验后显示吞吐、队列与时延曲线</div>}
         </div>
         <div className="event-console">
           <div className="event-console-header">
-            <span>关键事件</span>
-            <select value={eventFilter} onChange={(event) => setEventFilter(event.target.value)}>
+            <span>关键事件 · 前 100 条</span>
+            <select aria-label="事件类型" value={eventFilter} onChange={(event) => setEventFilter(event.target.value)}>
               <option value="all">全部</option><option value="ecn">ECN</option><option value="cnp">CNP</option>
-              <option value="pfc-on">PFC</option><option value="drop">丢包</option>
+              <option value="pfc-on">PFC</option><option value="retransmit">重传</option><option value="drop">丢包</option>
             </select>
           </div>
           <div className="event-list">
-            {recentEvents.length ? recentEvents.map((event) => (
+            {filteredEvents.length ? filteredEvents.map((event) => (
               <button key={event.id} className={`event-row event-${event.type}`} onClick={() => onSeek(event.timeUs)}>
                 <span className="event-time">{formatTime(event.timeUs)}</span>
                 <i />
                 <span><strong>{EVENT_NAMES[event.type] ?? event.type}</strong><small>{event.message}</small></span>
               </button>
-            )) : <div className="events-empty">当前时间点之前暂无匹配事件</div>}
+            )) : <div className="events-empty">暂无匹配事件</div>}
           </div>
         </div>
       </div>
+        </>}
+      </details>
     </section>
   );
 }

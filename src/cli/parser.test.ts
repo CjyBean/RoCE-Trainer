@@ -486,3 +486,25 @@ describe('中文 display 输出', () => {
     expect(executed.config).toEqual(config);
   });
 });
+
+it('CX 的 PFC 位图按优先级 0 到 7 排列，只作用于网卡', () => {
+  const config = makeConfig();
+  const cmd = 'mlnx_qos -i eth0 --pfc ';
+  const response = executeCommand(config, 'server-1', cmd + '1,0,0,1,0,0,0,0\nmlnx_qos -i eth0');
+  expect(response.success).toBe(true);
+  expect(response.output).toContain('1 0 0 1 0 0 0 0');
+  expect(response.config.nodes[0]).toMatchObject({ nic: { pfc: { priorities: [0, 3] } } });
+  expect(executeCommand(config, 'server-1', cmd + '0,0,0,0,0,0,0,0').config.nodes[0])
+    .toMatchObject({ nic: { pfc: { enabled: false } } });
+  expect(executeCommand(config, 'server-1', cmd + '0,1').success).toBe(false);
+  expect(executeCommand(config, 'leaf-1', 'mlnx_qos -i eth0').success).toBe(false);
+});
+
+it('尾丢策略可双向切换，参数错误不改变模式', () => {
+  const run = (config: NetworkConfig, args: string) => executeCommand(config, 'leaf-1', 'buffer tail-drop ' + args);
+  const dynamic = run(makeConfig(), 'dynamic alpha 0.01');
+  expect(dynamic.config.nodes[2]).toMatchObject({ switch: { tailDropMode: 'dynamic', dynamicAlpha: 0.01 } });
+  expect(run(dynamic.config, 'static -1').config).toEqual(dynamic.config);
+  expect(run(dynamic.config, 'static 16384').config.nodes[2])
+    .toMatchObject({ switch: { tailDropMode: 'static', staticWatermarkKb: 16384 } });
+});

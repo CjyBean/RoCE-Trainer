@@ -78,6 +78,8 @@ export function Timeline({ timeUs, durationUs, events, playing, speed, disabled,
             {visibleEvents.map((event) => (
               <button
                 key={event.id}
+                tabIndex={-1}
+                disabled={disabled}
                 className="timeline-event-marker"
                 style={{ left: `${durationUs ? (event.timeUs / durationUs) * 100 : 0}%`, '--event-color': eventColors[event.type] ?? '#8b9bb4' } as React.CSSProperties}
                 title={`${formatTime(event.timeUs)} · ${event.message}`}
@@ -89,7 +91,7 @@ export function Timeline({ timeUs, durationUs, events, playing, speed, disabled,
       </div>
       <label className="speed-control">
         <span>播放速度</span>
-        <select value={speed} disabled={disabled} onChange={(event) => onSpeed(Number(event.target.value) as PlaybackSpeed)}>
+        <select aria-label="播放速度" value={speed} disabled={disabled} onChange={(event) => onSpeed(Number(event.target.value) as PlaybackSpeed)}>
           {[0.1, 0.5, 1, 10, 100].map((value) => <option key={value} value={value}>{value}×</option>)}
         </select>
       </label>
