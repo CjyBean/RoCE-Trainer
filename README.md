@@ -1,5 +1,7 @@
 # RoCE Trainer · 无损网络教学实验室
 
+[下载《RoCE 网络入门与三组配置实验》课件（PPTX，8 页）](docs/RoCE-Trainer.pptx?raw=true)
+
 ## 一、项目总体介绍
 
 RoCE Trainer 是一个面向网络培训的**教学级离散事件仿真软件**，用浏览器图形化演示 **NFS over RoCEv2** 业务在网络拥塞下的行为，以及 ECN、DCQCN、PFC、尾丢水线等机制如何保障“无损”。
