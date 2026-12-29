@@ -1,6 +1,6 @@
 # RoCE Trainer · 无损网络教学实验室
 
-[下载《RoCE 网络入门与三组配置实验》课件（PPTX，8 页）](docs/RoCE-Trainer.pptx?raw=true)
+[下载《RoCE 网络入门与三组配置实验》课件（PPTX，10 页）](docs/RoCE-Trainer.pptx?raw=true)
 
 ## 一、项目总体介绍
 
